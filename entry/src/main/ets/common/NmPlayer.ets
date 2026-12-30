@@ -334,6 +334,10 @@ export class NmPlayer {
   }
 
   private static onState(state: string): void {
+    if (state !== 'playing' && NmPlayer.timerId >= 0) {
+      clearInterval(NmPlayer.timerId);
+      NmPlayer.timerId = -1;
+    }
     if (state === 'idle') {
       const p = NmPlayer.player;
       if (p !== null && NmPlayer.pendingUrl !== '') {
@@ -484,9 +488,15 @@ export class NmPlayer {
       s.setAVMetadata(meta).catch(() => {
       });
       if (song.cover !== '') {
-        NmPlayer.fetchCoverPixelMap(song.cover).then((pm: image.PixelMap | null) => {
-          const sess = NmPlayer.session;
-          if (sess !== null && pm !== null) {
+        NmPlayer.fetchCoverPixelMap(song.cover).then(async (pm: image.PixelMap | null): Promise<void> => {
+          if (pm === null) {
+            return;
+          }
+          try {
+            const sess = NmPlayer.session;
+            if (sess === null) {
+              return;
+            }
             const meta2: avSession.AVMetadata = {
               assetId: `${song.id}`,
               title: song.name,
@@ -494,9 +504,11 @@ export class NmPlayer {
               album: song.album,
               mediaImage: pm
             };
-            sess.setAVMetadata(meta2).catch(() => {
-            });
+            await sess.setAVMetadata(meta2);
+          } finally {
+            await pm.release();
           }
+        }).catch(() => {
         });
       }
     });
@@ -513,9 +525,13 @@ export class NmPlayer {
         usingCache: true
       });
       const buf = resp.result as ArrayBuffer;
-      const source = image.createImageSource(buf);
-      const pm = await source.createPixelMap({ desiredSize: { width: 240, height: 240 } });
-      return pm;
+      const source: image.ImageSource = image.createImageSource(buf);
+      try {
+        return await source.createPixelMap({ desiredSize: { width: 240, height: 240 } });
+      } finally {
+        await source.release().catch(() => {
+        });
+      }
     } catch (e) {
       return null;
     } finally {
